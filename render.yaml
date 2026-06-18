@@ -1,0 +1,53 @@
+# Render Blueprint - Akıllı Şehir IoT Sistemi
+# https://render.com/docs/blueprint-spec
+
+services:
+  # Backend API
+  - type: web
+    name: smart-city-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: smart-city-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: MQTT_ENABLED
+        value: "false"
+    healthCheckPath: /api/health
+    autoDeploy: true
+
+  # Frontend Dashboard  
+  - type: web
+    name: smart-city-dashboard
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile.prod
+    dockerContext: ./frontend
+    plan: free
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+    autoDeploy: true
+
+  # IoT Simulator (Background Worker)
+  - type: worker
+    name: smart-city-simulator
+    runtime: docker
+    dockerfilePath: ./iot-devices/simulator/Dockerfile.render
+    dockerContext: ./iot-devices/simulator
+    plan: free
+    envVars:
+      - key: API_URL
+        sync: false
+    autoDeploy: true
+
+databases:
+  # PostgreSQL Database
+  - name: smart-city-db
+    plan: free
+    databaseName: smart_city
+    user: smart_city_user

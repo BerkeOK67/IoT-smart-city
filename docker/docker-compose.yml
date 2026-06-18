@@ -1,0 +1,124 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: smart-city-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: smart_city
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: smart-city-mqtt
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+      - mqtt_data:/mosquitto/data
+      - mqtt_log:/mosquitto/log
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: smart-city-api
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/smart_city
+      MQTT_ENABLED: "true"
+      MQTT_BROKER_HOST: mqtt
+      SECRET_KEY: ${SECRET_KEY:-akilli-sehir-production-key}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mqtt:
+        condition: service_started
+    volumes:
+      - ../reports:/app/reports
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: smart-city-dashboard
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  # Normal simülatör (gerçek zamanlı, 15 saniye aralıklı)
+  simulator:
+    build:
+      context: ../iot-devices/simulator
+      dockerfile: Dockerfile
+    container_name: smart-city-simulator
+    environment:
+      API_URL: http://backend:8000/api
+      MQTT_BROKER: mqtt
+    depends_on:
+      - backend
+    command: python sensor_simulator.py --register --simulate --api-url http://backend:8000/api --interval 15
+
+  # Hızlandırılmış simülatör (15 gerçek saniye = 30 simülasyon dakikası)
+  # docker-compose --profile fast-sim up simulator-fast
+  simulator-fast:
+    build:
+      context: ../iot-devices/simulator
+      dockerfile: Dockerfile
+    container_name: smart-city-simulator-fast
+    environment:
+      API_URL: http://backend:8000/api
+      MQTT_BROKER: mqtt
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
+    depends_on:
+      - backend
+    profiles:
+      - fast-sim
+    command: >
+      python sensor_simulator.py 
+      --register 
+      --simulate 
+      --api-url http://backend:8000/api
+      --time-multiplier 120
+      --start-hour ${SIM_START_HOUR:-6}
+      --interval 15
+
+  # Hava durumu API'li simülatör
+  # docker-compose --profile weather up simulator-weather
+  simulator-weather:
+    build:
+      context: ../iot-devices/simulator
+      dockerfile: Dockerfile
+    container_name: smart-city-simulator-weather
+    environment:
+      API_URL: http://backend:8000/api
+      MQTT_BROKER: mqtt
+      OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY}
+    depends_on:
+      - backend
+    profiles:
+      - weather
+    command: >
+      python sensor_simulator.py 
+      --register 
+      --simulate 
+      --api-url http://backend:8000/api
+      --weather-api-key ${OPENWEATHER_API_KEY}
+
+volumes:
+  postgres_data:
+  mqtt_data:
+  mqtt_log:
